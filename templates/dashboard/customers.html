@@ -1,0 +1,34 @@
+{% extends "dashboard/base_dashboard.html" %}
+{% block title %}Customers — Admin{% endblock %}
+
+{% block dashboard_content %}
+<h1 class="text-2xl font-bold mb-6">Customers &amp; Purchase History</h1>
+
+<div class="bg-white p-5 rounded-xl border border-slate-200 overflow-x-auto mb-6">
+  <table class="w-full text-xs">
+    <thead class="text-slate-500 border-b">
+      <tr><th class="text-left py-2">Customer</th><th class="text-right py-2">Orders</th><th class="text-right py-2">Lifetime Spend</th><th class="text-left py-2 pl-3">Status</th><th class="text-right py-2">Action</th></tr>
+    </thead>
+    <tbody class="divide-y">
+      {% for c in customer_stats %}
+        <tr>
+          <td class="py-2.5"><div class="font-semibold">{{ c.full_name }}</div><div class="text-slate-500">{{ c.email }}</div></td>
+          <td class="text-right">{{ c.orders_count }}</td>
+          <td class="text-right font-semibold">${{ c.total_spent }}</td>
+          <td class="py-2.5 pl-3">{% if c.is_active %}<span class="text-emerald-700 font-semibold">Active</span>{% else %}<span class="text-red-600 font-semibold">Deactivated</span>{% endif %}</td>
+          <td class="py-2.5 text-right">
+            <form method="post" class="inline">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="toggle_active" />
+              <input type="hidden" name="user_id" value="{{ c.customer_id }}" />
+              <button class="text-indigo-600 hover:underline">{% if c.is_active %}Deactivate{% else %}Activate{% endif %}</button>
+            </form>
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="5" class="py-6 text-center text-slate-400">No customers registered yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

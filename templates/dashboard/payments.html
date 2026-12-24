@@ -1,0 +1,45 @@
+{% extends "dashboard/base_dashboard.html" %}
+{% block title %}Payments & Refunds — Admin{% endblock %}
+
+{% block dashboard_content %}
+<h1 class="text-2xl font-bold mb-6">Payments, Webhooks &amp; Refunds</h1>
+
+<div class="bg-white p-5 rounded-xl border border-slate-200 overflow-x-auto">
+  <table class="w-full text-xs">
+    <thead class="text-slate-500 border-b">
+      <tr><th class="text-left py-2">Transaction Ref</th><th class="text-left py-2">Order</th><th class="text-right py-2">Amount</th><th class="text-left py-2 pl-3">Payment Status</th><th class="text-left py-2">Refund Action</th></tr>
+    </thead>
+    <tbody class="divide-y">
+      {% for p in payments %}
+        <tr>
+          <td class="py-3 font-mono font-semibold">{{ p.transaction_reference }}<div class="text-slate-400 font-sans">{{ p.created_at|date:"M d, H:i" }}</div></td>
+          <td class="py-3">{{ p.order.order_number }} ({{ p.order.status }})</td>
+          <td class="py-3 text-right font-semibold">${{ p.amount }}</td>
+          <td class="py-3 pl-3">
+            <span class="px-2 py-0.5 rounded-full bg-slate-100 font-semibold">{{ p.status }}</span>
+            {% for r in p.refunds.all %}
+              <div class="text-[11px] text-red-700 mt-1">Refund {{ r.refund_reference }}: -${{ r.amount }} ({{ r.reason }})</div>
+            {% endfor %}
+          </td>
+          <td class="py-3">
+            {% if p.status == "SUCCEEDED" or p.status == "PARTIALLY_REFUNDED" %}
+              <form method="post" class="flex flex-wrap items-center gap-1.5">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="refund" />
+                <input type="hidden" name="payment_id" value="{{ p.id }}" />
+                <input type="number" step="0.01" min="0.01" name="amount" placeholder="Full or partial $" class="w-28 rounded border px-2 py-1 text-xs" />
+                <input type="text" name="reason" placeholder="Reason" required class="w-36 rounded border px-2 py-1 text-xs" />
+                <button class="px-2.5 py-1 rounded bg-red-600 text-white font-semibold">Refund</button>
+              </form>
+            {% else %}
+              <span class="text-slate-400">—</span>
+            {% endif %}
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="5" class="py-6 text-center text-slate-400">No payments yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

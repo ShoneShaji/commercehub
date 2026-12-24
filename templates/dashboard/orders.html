@@ -1,0 +1,63 @@
+{% extends "dashboard/base_dashboard.html" %}
+{% block title %}Orders Management — Admin{% endblock %}
+
+{% block dashboard_content %}
+<div class="flex flex-wrap items-center justify-between gap-4 mb-6">
+  <h1 class="text-2xl font-bold">Order Management</h1>
+  <a href="/api/admin/reports/orders/export/?status={{ status_filter }}&search={{ q }}"
+     class="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800">
+    Export Filtered CSV
+  </a>
+</div>
+
+<form method="get" class="bg-white p-4 rounded-xl border border-slate-200 mb-6 flex flex-wrap gap-3">
+  <input type="text" name="q" value="{{ q }}" placeholder="Search order # or customer email" class="flex-1 min-w-[200px] rounded-lg border px-3 py-1.5 text-xs" />
+  <select name="status" class="rounded-lg border px-3 py-1.5 text-xs bg-white">
+    <option value="">All Statuses</option>
+    {% for val, label in status_choices %}
+      <option value="{{ val }}" {% if status_filter == val %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <button class="px-4 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold">Filter</button>
+</form>
+
+<div class="bg-white p-5 rounded-xl border border-slate-200 overflow-x-auto">
+  <table class="w-full text-xs">
+    <thead class="text-slate-500 border-b">
+      <tr><th class="text-left py-2">Order</th><th class="text-left py-2">Customer</th><th class="text-right py-2">Total</th><th class="text-left py-2 pl-3">Status</th><th class="text-left py-2">Transition</th></tr>
+    </thead>
+    <tbody class="divide-y">
+      {% for order, transitions in orders_with_transitions %}
+        <tr>
+          <td class="py-3 font-mono font-semibold">
+            <a href="{% url 'web:order_detail' order.order_number %}" class="text-indigo-600 hover:underline">{{ order.order_number }}</a>
+            <div class="text-slate-400 font-sans">{{ order.created_at|date:"M d, H:i" }}</div>
+          </td>
+          <td class="py-3">{{ order.customer.email }}</td>
+          <td class="py-3 text-right font-semibold">${{ order.total_amount }}</td>
+          <td class="py-3 pl-3"><span class="px-2 py-0.5 rounded-full bg-slate-100 font-semibold">{{ order.status }}</span></td>
+          <td class="py-3">
+            {% if transitions %}
+              <form method="post" class="flex flex-wrap items-center gap-1.5">
+                {% csrf_token %}
+                <input type="hidden" name="order_id" value="{{ order.id }}" />
+                <select name="status" class="rounded border px-2 py-1 text-xs bg-white">
+                  {% for next_s in transitions %}
+                    <option value="{{ next_s }}">{{ next_s }}</option>
+                  {% endfor %}
+                </select>
+                <input type="text" name="reason" placeholder="Reason" class="w-32 rounded border px-2 py-1 text-xs" />
+                <button class="px-2.5 py-1 rounded bg-indigo-600 text-white font-semibold">Update</button>
+              </form>
+            {% else %}
+              <span class="text-slate-400">Terminal state</span>
+            {% endif %}
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="5" class="py-6 text-center text-slate-400">No matching orders.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

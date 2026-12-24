@@ -1,0 +1,80 @@
+{% extends "dashboard/base_dashboard.html" %}
+{% block title %}Products & Categories — Admin{% endblock %}
+
+{% block dashboard_content %}
+<h1 class="text-2xl font-bold mb-6">Products &amp; Categories</h1>
+
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+  <form method="post" enctype="multipart/form-data" class="bg-white p-5 rounded-xl border border-slate-200 space-y-3">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="create_product" />
+    <h2 class="font-bold text-sm">Add Product</h2>
+    <div class="grid grid-cols-2 gap-2">
+      <input type="text" name="name" placeholder="Product Name" required class="col-span-2 rounded-lg border px-3 py-2 text-sm" />
+      <input type="text" name="sku" placeholder="Unique SKU" required class="rounded-lg border px-3 py-2 text-sm uppercase" />
+      <input type="number" step="0.01" min="0" name="price" placeholder="Price ($)" required class="rounded-lg border px-3 py-2 text-sm" />
+      <select name="category_id" required class="rounded-lg border px-3 py-2 text-sm bg-white">
+        {% for cat in categories %}
+          <option value="{{ cat.id }}">{{ cat.full_path }}</option>
+        {% endfor %}
+      </select>
+      <input type="number" min="0" name="initial_stock" placeholder="Initial Stock" value="10" class="rounded-lg border px-3 py-2 text-sm" />
+      <input type="url" name="image_url" placeholder="Image URL (optional)" class="col-span-2 rounded-lg border px-3 py-2 text-sm" />
+      <textarea name="description" rows="2" placeholder="Description" class="col-span-2 rounded-lg border px-3 py-2 text-sm"></textarea>
+    </div>
+    <button class="px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold">Create Product</button>
+  </form>
+
+  <form method="post" class="bg-white p-5 rounded-xl border border-slate-200 space-y-3">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="create_category" />
+    <h2 class="font-bold text-sm">Add Category / Subcategory</h2>
+    <input type="text" name="name" placeholder="Category Name" required class="w-full rounded-lg border px-3 py-2 text-sm" />
+    <select name="parent_id" class="w-full rounded-lg border px-3 py-2 text-sm bg-white">
+      <option value="">Top-level Category (No Parent)</option>
+      {% for cat in categories %}
+        <option value="{{ cat.id }}">{{ cat.full_path }}</option>
+      {% endfor %}
+    </select>
+    <textarea name="description" rows="2" placeholder="Description (optional)" class="w-full rounded-lg border px-3 py-2 text-sm"></textarea>
+    <button class="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold">Create Category</button>
+  </form>
+</div>
+
+<div class="bg-white p-5 rounded-xl border border-slate-200">
+  <div class="flex justify-between items-center mb-4">
+    <h2 class="font-bold text-sm">Catalogue</h2>
+    <form method="get" class="flex gap-2">
+      <input type="text" name="q" value="{{ q }}" placeholder="Search SKU or name" class="rounded-lg border px-3 py-1.5 text-xs" />
+      <button class="px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-medium">Search</button>
+    </form>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="w-full text-xs">
+      <thead class="text-slate-500 border-b">
+        <tr><th class="text-left py-2">SKU</th><th class="text-left py-2">Name</th><th class="text-left py-2">Category</th><th class="text-right py-2">Price</th><th class="text-right py-2">Available</th><th class="text-left py-2">Status</th><th class="text-right py-2">Action</th></tr>
+      </thead>
+      <tbody class="divide-y">
+        {% for p in page_obj %}
+          <tr>
+            <td class="py-2 font-mono font-semibold">{{ p.sku }}</td>
+            <td class="py-2">{{ p.name }}</td>
+            <td class="py-2">{{ p.category.name }}</td>
+            <td class="py-2 text-right">${{ p.price }}</td>
+            <td class="py-2 text-right">{{ p.inventory.available }}</td>
+            <td class="py-2">{% if p.is_active %}<span class="text-emerald-700 font-semibold">Active</span>{% else %}<span class="text-slate-400">Inactive</span>{% endif %}</td>
+            <td class="py-2 text-right">
+              <form method="post" class="inline">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="toggle_product" />
+                <input type="hidden" name="product_id" value="{{ p.id }}" />
+                <button class="text-indigo-600 hover:underline">{% if p.is_active %}Deactivate{% else %}Activate{% endif %}</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

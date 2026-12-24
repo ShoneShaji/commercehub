@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Simulated Payment Gateway — CommerceHub{% endblock %}
+
+{% block content %}
+<div class="max-w-2xl mx-auto bg-white p-8 rounded-2xl border border-slate-200 shadow-sm space-y-6">
+  <div class="flex items-center justify-between">
+    <div>
+      <span class="text-xs font-semibold uppercase tracking-wider text-indigo-600">Simulated Payment Gateway</span>
+      <h1 class="text-2xl font-bold mt-1">Order {{ order.order_number }}</h1>
+    </div>
+    <span class="px-3 py-1 rounded-full text-xs font-bold
+      {% if payment.status == 'SUCCEEDED' %}bg-emerald-100 text-emerald-800
+      {% elif payment.status == 'FAILED' %}bg-red-100 text-red-800
+      {% else %}bg-amber-100 text-amber-800{% endif %}">
+      Payment: {{ payment.status }}
+    </span>
+  </div>
+
+  <div class="bg-slate-50 rounded-xl p-4 border text-sm space-y-1.5">
+    <div class="flex justify-between"><span class="text-slate-600">Transaction Reference</span><span class="font-mono font-semibold">{{ payment.transaction_reference }}</span></div>
+    <div class="flex justify-between"><span class="text-slate-600">Order Status</span><span class="font-semibold">{{ order.status }}</span></div>
+    <div class="flex justify-between"><span class="text-slate-600">Amount Due</span><span class="text-lg font-bold">${{ payment.amount }} {{ payment.currency }}</span></div>
+  </div>
+
+  {% if payment.status == "INITIATED" or payment.status == "PENDING" %}
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="outcome" value="success" />
+        <button type="submit" class="w-full py-3 rounded-lg bg-emerald-600 text-white font-semibold text-sm hover:bg-emerald-700">
+          Simulate Payment Success
+        </button>
+      </form>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="outcome" value="failure" />
+        <button type="submit" class="w-full py-3 rounded-lg bg-red-600 text-white font-semibold text-sm hover:bg-red-700">
+          Simulate Payment Failure
+        </button>
+      </form>
+    </div>
+    <p class="text-xs text-slate-500">
+      Both buttons dispatch an HMAC-SHA256 signed webhook event through the production idempotent webhook processor.
+    </p>
+  {% elif last_event %}
+    <div class="p-4 rounded-xl bg-indigo-50 border border-indigo-200 space-y-3">
+      <div class="text-xs text-indigo-900">
+        <strong>Idempotency Demo:</strong> Replay the exact same webhook event (<code class="font-mono">{{ last_event.event_id }}</code>) to verify repeated deliveries cause zero duplicate payment or inventory effects.
+      </div>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="outcome" value="{% if payment.status == 'SUCCEEDED' %}success{% else %}failure{% endif %}" />
+        <input type="hidden" name="replay_event_id" value="{{ last_event.event_id }}" />
+        <button type="submit" class="px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700">
+          Replay Duplicate Webhook Event
+        </button>
+      </form>
+    </div>
+  {% endif %}
+
+  <div class="pt-4 border-t flex justify-between text-sm">
+    <a href="{% url 'web:order_detail' order.order_number %}" class="text-indigo-600 font-semibold hover:underline">View Order Details &rarr;</a>
+    <a href="{% url 'web:home' %}" class="text-slate-600 hover:underline">Continue Shopping</a>
+  </div>
+</div>
+{% endblock %}

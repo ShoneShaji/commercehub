@@ -1,0 +1,82 @@
+{% extends "dashboard/base_dashboard.html" %}
+{% block title %}Inventory & Audit Ledger — Admin{% endblock %}
+
+{% block dashboard_content %}
+<div class="flex flex-wrap items-center justify-between gap-4 mb-6">
+  <div>
+    <h1 class="text-2xl font-bold">Inventory &amp; Movement Ledger</h1>
+    <p class="text-xs text-slate-500">Row-locked adjustments with PostgreSQL constraints enforcing reserved &le; on_hand.</p>
+  </div>
+  <div class="flex items-center gap-2">
+    <a href="?low_stock={% if low_only %}0{% else %}1{% endif %}" class="px-3 py-2 rounded-lg border bg-white text-xs font-semibold">
+      {% if low_only %}Show All Stock{% else %}Low-Stock Only{% endif %}
+    </a>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="release_expired" />
+      <button class="px-3 py-2 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700">Release Expired Holds</button>
+    </form>
+  </div>
+</div>
+
+<div class="bg-white p-5 rounded-xl border border-slate-200 mb-6 overflow-x-auto">
+  <table class="w-full text-xs">
+    <thead class="text-slate-500 border-b">
+      <tr>
+        <th class="text-left py-2">SKU / Product</th>
+        <th class="text-right py-2">On Hand</th>
+        <th class="text-right py-2">Reserved</th>
+        <th class="text-right py-2">Available</th>
+        <th class="text-right py-2">Threshold</th>
+        <th class="text-left py-2 pl-4">Adjust Stock (Signed Delta + Reason)</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y">
+      {% for inv in inventories %}
+        <tr>
+          <td class="py-2.5"><span class="font-mono font-semibold">{{ inv.product.sku }}</span><div class="text-slate-500">{{ inv.product.name }}</div></td>
+          <td class="text-right font-semibold">{{ inv.on_hand }}</td>
+          <td class="text-right text-amber-700">{{ inv.reserved }}</td>
+          <td class="text-right font-bold {% if inv.is_low_stock %}text-red-600{% else %}text-emerald-700{% endif %}">{{ inv.available }}</td>
+          <td class="text-right">{{ inv.low_stock_threshold }}</td>
+          <td class="py-2 pl-4">
+            <form method="post" class="flex flex-wrap items-center gap-1.5">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="adjust" />
+              <input type="hidden" name="product_id" value="{{ inv.product_id }}" />
+              <input type="number" name="quantity_delta" placeholder="+/- qty" required class="w-20 rounded border px-2 py-1 text-xs" />
+              <input type="number" name="low_stock_threshold" placeholder="min" class="w-16 rounded border px-2 py-1 text-xs" />
+              <input type="text" name="reason" placeholder="Reason (required)" required class="w-40 rounded border px-2 py-1 text-xs" />
+              <button class="px-2.5 py-1 rounded bg-indigo-600 text-white font-semibold">Apply</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="bg-white p-5 rounded-xl border border-slate-200 overflow-x-auto">
+  <h2 class="font-bold text-sm mb-3">Recent Inventory Movements (Immutable Audit Log)</h2>
+  <table class="w-full text-xs">
+    <thead class="text-slate-500 border-b">
+      <tr><th class="text-left py-2">Time</th><th class="text-left py-2">SKU</th><th class="text-left py-2">Type</th><th class="text-right py-2">Delta</th><th class="text-right py-2">On Hand</th><th class="text-right py-2">Reserved</th><th class="text-left py-2 pl-3">Actor &amp; Reason</th></tr>
+    </thead>
+    <tbody class="divide-y">
+      {% for m in movements %}
+        <tr>
+          <td class="py-2 text-slate-500 whitespace-nowrap">{{ m.created_at|date:"M d, H:i" }}</td>
+          <td class="py-2 font-mono">{{ m.inventory.product.sku }}</td>
+          <td class="py-2 font-medium">{{ m.movement_type }}</td>
+          <td class="py-2 text-right font-mono">{{ m.quantity_delta }}</td>
+          <td class="py-2 text-right">{{ m.on_hand_before }} &rarr; {{ m.on_hand_after }}</td>
+          <td class="py-2 text-right">{{ m.reserved_before }} &rarr; {{ m.reserved_after }}</td>
+          <td class="py-2 pl-3">{{ m.actor.email|default:"system" }} — <span class="text-slate-600">{{ m.reason }}</span></td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="7" class="py-4 text-center text-slate-400">No inventory movements recorded yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

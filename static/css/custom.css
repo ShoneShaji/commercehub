@@ -1,0 +1,4 @@
+/* Custom minimal styles complementing Tailwind CDN */
+body {
+  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}

@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}My Account — CommerceHub{% endblock %}
+
+{% block content %}
+<h1 class="text-2xl font-bold mb-6">Account &amp; Addresses</h1>
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+  <div class="bg-white p-6 rounded-xl border border-slate-200 space-y-6">
+    <div>
+      <h2 class="font-semibold text-slate-900 mb-3">Profile</h2>
+      <form method="post" class="space-y-3">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="update_profile" />
+        <div>
+          <label class="block text-xs text-slate-500">Email</label>
+          <input type="text" value="{{ user.email }}" disabled class="w-full rounded-lg border bg-slate-100 px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-600">Full Name</label>
+          <input type="text" name="full_name" value="{{ user.full_name }}" required class="w-full rounded-lg border px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-600">Phone</label>
+          <input type="text" name="phone" value="{{ user.phone }}" class="w-full rounded-lg border px-3 py-2 text-sm" />
+        </div>
+        <button class="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium">Save Profile</button>
+      </form>
+    </div>
+    <hr />
+    <div>
+      <h2 class="font-semibold text-slate-900 mb-3">Change Password</h2>
+      <form method="post" class="space-y-3">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="change_password" />
+        <input type="password" name="current_password" placeholder="Current password" required class="w-full rounded-lg border px-3 py-2 text-sm" />
+        <input type="password" name="new_password" placeholder="New password (8+ chars)" required class="w-full rounded-lg border px-3 py-2 text-sm" />
+        <input type="password" name="new_password_confirm" placeholder="Confirm new password" required class="w-full rounded-lg border px-3 py-2 text-sm" />
+        <button class="px-4 py-2 rounded-lg border border-slate-300 hover:bg-slate-50 text-sm font-medium">Update Password</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="lg:col-span-2 bg-white p-6 rounded-xl border border-slate-200">
+    <h2 class="font-semibold text-slate-900 mb-4">Saved Addresses</h2>
+    <p class="text-xs text-slate-500 mb-4">Editing or deleting an address here never alters past order snapshots.</p>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+      {% for addr in addresses %}
+        <div class="p-4 rounded-lg border border-slate-200 flex justify-between items-start">
+          <div class="text-sm">
+            <div class="font-semibold">{{ addr.label }} {% if addr.is_default %}<span class="text-xs bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full">Default</span>{% endif %}</div>
+            <div class="text-slate-700">{{ addr.recipient_name }}</div>
+            <div class="text-slate-500 text-xs">{{ addr.line1 }} {{ addr.line2 }}</div>
+            <div class="text-slate-500 text-xs">{{ addr.city }}, {{ addr.state }} {{ addr.postal_code }}, {{ addr.country }}</div>
+          </div>
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="delete_address" />
+            <input type="hidden" name="address_id" value="{{ addr.id }}" />
+            <button class="text-xs text-red-600 hover:underline">Delete</button>
+          </form>
+        </div>
+      {% empty %}
+        <p class="text-sm text-slate-500 col-span-2">No saved addresses yet.</p>
+      {% endfor %}
+    </div>
+
+    <h3 class="font-semibold text-sm text-slate-800 mb-3">Add New Address</h3>
+    <form method="post" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="add_address" />
+      <input type="text" name="label" placeholder="Label (Home, Office)" required class="rounded-lg border px-3 py-2 text-sm" />
+      <input type="text" name="recipient_name" placeholder="Recipient Name" value="{{ user.full_name }}" required class="rounded-lg border px-3 py-2 text-sm" />
+      <input type="text" name="line1" placeholder="Address Line 1" required class="sm:col-span-2 rounded-lg border px-3 py-2 text-sm" />
+      <input type="text" name="city" placeholder="City" required class="rounded-lg border px-3 py-2 text-sm" />
+      <input type="text" name="state" placeholder="State / Province" required class="rounded-lg border px-3 py-2 text-sm" />
+      <input type="text" name="postal_code" placeholder="Postal Code" required class="rounded-lg border px-3 py-2 text-sm" />
+      <input type="text" name="country" value="US" required class="rounded-lg border px-3 py-2 text-sm" />
+      <label class="sm:col-span-2 inline-flex items-center gap-2 text-xs text-slate-700">
+        <input type="checkbox" name="is_default" /> Set as default address
+      </label>
+      <button class="sm:col-span-2 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800">Save Address</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

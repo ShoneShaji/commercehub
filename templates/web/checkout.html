@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Checkout — CommerceHub{% endblock %}
+
+{% block content %}
+<h1 class="text-2xl font-bold mb-6">Checkout</h1>
+
+<form method="post" class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+  {% csrf_token %}
+  <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}" />
+
+  <div class="lg:col-span-2 bg-white p-6 rounded-xl border border-slate-200 space-y-6">
+    <div>
+      <h2 class="font-bold text-slate-900 mb-3">Shipping &amp; Billing Address</h2>
+      {% if addresses %}
+        <div class="space-y-2 mb-4">
+          {% for addr in addresses %}
+            <label class="flex items-start gap-3 p-3 rounded-lg border cursor-pointer hover:bg-slate-50">
+              <input type="radio" name="shipping_address_id" value="{{ addr.id }}" {% if forloop.first %}checked{% endif %} class="mt-1" />
+              <div class="text-sm">
+                <div class="font-semibold">{{ addr.label }} — {{ addr.recipient_name }}</div>
+                <div class="text-xs text-slate-600">{{ addr.line1 }}, {{ addr.city }}, {{ addr.state }} {{ addr.postal_code }}, {{ addr.country }}</div>
+              </div>
+            </label>
+          {% endfor %}
+          <label class="flex items-center gap-2 text-xs text-slate-600 mt-2">
+            <input type="radio" name="shipping_address_id" value="" /> Use a different address below
+          </label>
+        </div>
+      {% endif %}
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+        <input type="text" name="recipient_name" placeholder="Recipient Name" value="{{ user.full_name }}" class="rounded-lg border px-3 py-2 text-sm" />
+        <input type="text" name="phone" placeholder="Phone" value="{{ user.phone }}" class="rounded-lg border px-3 py-2 text-sm" />
+        <input type="text" name="line1" placeholder="Street Address" class="sm:col-span-2 rounded-lg border px-3 py-2 text-sm" />
+        <input type="text" name="city" placeholder="City" class="rounded-lg border px-3 py-2 text-sm" />
+        <input type="text" name="state" placeholder="State" class="rounded-lg border px-3 py-2 text-sm" />
+        <input type="text" name="postal_code" placeholder="Postal Code" class="rounded-lg border px-3 py-2 text-sm" />
+        <input type="text" name="country" value="US" class="rounded-lg border px-3 py-2 text-sm" />
+      </div>
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-700 mb-1">Order Notes (optional)</label>
+      <textarea name="notes" rows="2" class="w-full rounded-lg border px-3 py-2 text-sm" placeholder="Delivery instructions..."></textarea>
+    </div>
+
+    <div class="text-xs text-slate-500 bg-slate-50 p-3 rounded-lg border">
+      Idempotency Key: <code class="font-mono text-slate-700">{{ idempotency_key }}</code> — guarantees duplicate submissions never double-charge or double-reserve stock.
+    </div>
+  </div>
+
+  <div class="bg-white p-6 rounded-xl border border-slate-200 h-fit space-y-4">
+    <h2 class="font-bold text-lg">Order Review</h2>
+    <div class="space-y-2 text-sm">
+      {% for item in cart_summary.items %}
+        <div class="flex justify-between">
+          <span class="text-slate-700">{{ item.product_name }} &times; {{ item.quantity }}</span>
+          <span>${{ item.line_total }}</span>
+        </div>
+      {% endfor %}
+    </div>
+    <div class="space-y-1.5 text-sm border-t pt-3">
+      <div class="flex justify-between"><span class="text-slate-600">Subtotal</span><span>${{ cart_summary.subtotal }}</span></div>
+      {% if cart_summary.discount_amount > 0 %}
+        <div class="flex justify-between text-emerald-700"><span>Discount ({{ cart_summary.coupon_code }})</span><span>-${{ cart_summary.discount_amount }}</span></div>
+      {% endif %}
+      <div class="flex justify-between"><span class="text-slate-600">Tax</span><span>${{ cart_summary.tax_amount }}</span></div>
+      <div class="flex justify-between"><span class="text-slate-600">Shipping</span><span>${{ cart_summary.shipping_amount }}</span></div>
+      <div class="flex justify-between font-bold text-base border-t pt-2"><span>Total</span><span>${{ cart_summary.total_amount }}</span></div>
+    </div>
+    <button type="submit" class="w-full py-3 rounded-lg bg-indigo-600 text-white font-semibold text-sm hover:bg-indigo-700">
+      Reserve Stock &amp; Place Order
+    </button>
+  </div>
+</form>
+{% endblock %}
