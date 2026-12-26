@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 from decimal import Decimal
+from pathlib import Path
 import secrets
 
 import pytest
@@ -16,7 +17,7 @@ from apps.inventory.models import Inventory, ReservationStatus, StockReservation
 from apps.inventory.tasks import release_expired_reservations_task
 from apps.orders.models import Order, OrderStatus
 from config.celery import app as celery_app
-from config.security import validate_production_security
+from config.security import build_database_config, validate_production_security
 
 
 def _valid_prod_kwargs() -> dict:
@@ -143,6 +144,68 @@ class TestProductionSecurityValidation:
         kw["default_from_email"] = "noreply@commercehub.local"
         with pytest.raises(ImproperlyConfigured, match="DEFAULT_FROM_EMAIL"):
             validate_production_security(**kw)
+
+
+class TestDatabaseConfigFallback:
+    def _base_db_kwargs(self, **overrides) -> dict:
+        defaults = {
+            "base_dir": Path("/tmp"),
+            "is_production": False,
+            "database_url": None,
+            "postgres_db": None,
+            "postgres_user": None,
+            "postgres_password": None,
+            "postgres_host": None,
+            "postgres_port": None,
+            "use_sqlite": False,
+        }
+        defaults.update(overrides)
+        return defaults
+
+    def test_missing_database_config_fails_fast_instead_of_silent_sqlite_fallback(self):
+        with pytest.raises(ImproperlyConfigured, match="Database configuration is missing"):
+            build_database_config(**self._base_db_kwargs(is_production=False))
+
+        with pytest.raises(ImproperlyConfigured, match="Database configuration is missing"):
+            build_database_config(**self._base_db_kwargs(is_production=True))
+
+    def test_sqlite_forbidden_in_production_even_when_requested(self):
+        with pytest.raises(ImproperlyConfigured, match="USE_SQLITE=True is not permitted in production"):
+            build_database_config(**self._base_db_kwargs(is_production=True, use_sqlite=True))
+
+        with pytest.raises(ImproperlyConfigured, match="must use PostgreSQL"):
+            build_database_config(
+                **self._base_db_kwargs(
+                    is_production=True,
+                    database_url="sqlite:///tmp/test.sqlite3",
+                )
+            )
+
+    def test_production_postgresql_database_url_succeeds(self):
+        cfg = build_database_config(
+            **self._base_db_kwargs(
+                is_production=True,
+                database_url="postgres://commercehub:strongpass@db:5432/commercehub",
+            )
+        )
+        assert cfg["ENGINE"] == "django.db.backends.postgresql"
+        assert cfg["NAME"] == "commercehub"
+        assert cfg["HOST"] == "db"
+
+    def test_production_postgres_env_requires_password(self):
+        with pytest.raises(ImproperlyConfigured, match="POSTGRES_PASSWORD"):
+            build_database_config(
+                **self._base_db_kwargs(
+                    is_production=True,
+                    postgres_db="commercehub",
+                    postgres_user="commercehub",
+                    postgres_password="",
+                )
+            )
+
+    def test_explicit_sqlite_opt_in_allowed_outside_production(self):
+        cfg = build_database_config(**self._base_db_kwargs(is_production=False, use_sqlite=True))
+        assert cfg["ENGINE"] == "django.db.backends.sqlite3"
 
 
 @pytest.mark.django_db

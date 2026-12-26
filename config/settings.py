@@ -13,10 +13,9 @@ from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 
-import dj_database_url
 from dotenv import load_dotenv
 
-from config.security import validate_production_security
+from config.security import build_database_config, validate_production_security
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
@@ -55,10 +54,14 @@ ALLOWED_HOSTS = env_list(
     "DJANGO_ALLOWED_HOSTS",
     "" if IS_PRODUCTION else "localhost,127.0.0.1,0.0.0.0",
 )
-# Allow Railway dynamic domains when deployed on Railway
+# Allow Railway dynamic domains and Railway's internal healthcheck host when deployed on Railway
 railway_public_domain = os.getenv("RAILWAY_PUBLIC_DOMAIN")
 if railway_public_domain and railway_public_domain not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(railway_public_domain)
+if (os.getenv("RAILWAY_ENVIRONMENT") or os.getenv("RAILWAY_PROJECT_ID")) and (
+    "healthcheck.railway.app" not in ALLOWED_HOSTS
+):
+    ALLOWED_HOSTS.append("healthcheck.railway.app")
 
 CSRF_TRUSTED_ORIGINS = env_list(
     "CSRF_TRUSTED_ORIGINS",
@@ -130,45 +133,24 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
 
-# Database configuration: PostgreSQL primary, SQLite fallback only if explicitly enabled
+# Database configuration: PostgreSQL required by default; SQLite only via explicit USE_SQLITE=True (never in production)
 DATABASE_URL = os.getenv("DATABASE_URL")
 USE_SQLITE = env_bool("USE_SQLITE", default=False)
 
-if DATABASE_URL and not USE_SQLITE:
-    DATABASES = {
-        "default": dj_database_url.parse(
-            DATABASE_URL,
-            conn_max_age=int(os.getenv("DB_CONN_MAX_AGE", "600")),
-            conn_health_checks=True,
-        )
-    }
-elif os.getenv("POSTGRES_DB") and not USE_SQLITE:
-    DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.postgresql",
-            "NAME": os.environ["POSTGRES_DB"],
-            "USER": os.getenv("POSTGRES_USER", "commercehub"),
-            "PASSWORD": os.getenv("POSTGRES_PASSWORD", "shone@2oo1"),
-            "HOST": os.getenv("POSTGRES_HOST", "localhost"),
-            "PORT": os.getenv("POSTGRES_PORT", "5432"),
-            "CONN_MAX_AGE": int(os.getenv("DB_CONN_MAX_AGE", "600")),
-            "CONN_HEALTH_CHECKS": True,
-        }
-    }
-else:
-    DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.sqlite3",
-            "NAME": BASE_DIR / "db.sqlite3",
-            "OPTIONS": {
-                "timeout": 30,
-                "transaction_mode": "IMMEDIATE",
-            },
-            "TEST": {
-                "NAME": BASE_DIR / ".test_db.sqlite3",
-            },
-        }
-    }
+DATABASES = {
+    "default": build_database_config(
+        base_dir=BASE_DIR,
+        is_production=IS_PRODUCTION,
+        database_url=DATABASE_URL,
+        postgres_db=os.getenv("POSTGRES_DB"),
+        postgres_user=os.getenv("POSTGRES_USER"),
+        postgres_password=os.getenv("POSTGRES_PASSWORD"),
+        postgres_host=os.getenv("POSTGRES_HOST"),
+        postgres_port=os.getenv("POSTGRES_PORT"),
+        use_sqlite=USE_SQLITE,
+        conn_max_age=int(os.getenv("DB_CONN_MAX_AGE", "600")),
+    )
+}
 
 # Cache & Redis (shared across Gunicorn workers for DRF rate limiting in production)
 REDIS_URL = os.getenv("REDIS_URL", "")
@@ -333,6 +315,7 @@ CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS", "")
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 USE_X_FORWARDED_HOST = env_bool("USE_X_FORWARDED_HOST", default=IS_PRODUCTION)
 SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", default=IS_PRODUCTION)
+SECURE_REDIRECT_EXEMPT = [r"^health/$", r"^api/health/$"]
 SESSION_COOKIE_SECURE = env_bool("SESSION_COOKIE_SECURE", default=IS_PRODUCTION)
 CSRF_COOKIE_SECURE = env_bool("CSRF_COOKIE_SECURE", default=IS_PRODUCTION)
 SESSION_COOKIE_HTTPONLY = True

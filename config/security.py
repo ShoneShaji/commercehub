@@ -11,9 +11,11 @@ Enforces fail-fast startup checks when running in production (`IS_PRODUCTION=Tru
 
 from __future__ import annotations
 
-from typing import Sequence
+from pathlib import Path
+from typing import Any, Sequence
 from urllib.parse import urlparse
 
+import dj_database_url
 from django.core.exceptions import ImproperlyConfigured
 
 WEAK_SECRET_MARKERS = (
@@ -140,3 +142,79 @@ def validate_production_security(
         raise ImproperlyConfigured(
             "DEFAULT_FROM_EMAIL must be a valid production sender address (not *.local)."
         )
+
+
+def build_database_config(
+    *,
+    base_dir: Path,
+    is_production: bool,
+    database_url: str | None,
+    postgres_db: str | None,
+    postgres_user: str | None,
+    postgres_password: str | None,
+    postgres_host: str | None,
+    postgres_port: str | None,
+    use_sqlite: bool,
+    conn_max_age: int = 600,
+) -> dict[str, Any]:
+    """
+    Resolve Django DATABASES['default'] without silent SQLite fallback.
+
+    Rules:
+    - Production (`is_production=True`) strictly requires PostgreSQL and rejects
+      `USE_SQLITE=True` or non-PostgreSQL `DATABASE_URL` schemes.
+    - Non-production environments use SQLite ONLY when `USE_SQLITE=True` is explicitly set.
+    - If neither `DATABASE_URL` nor `POSTGRES_DB` is set (and `USE_SQLITE` is False),
+      startup fails fast with `ImproperlyConfigured`.
+    """
+    if use_sqlite:
+        if is_production:
+            raise ImproperlyConfigured(
+                "USE_SQLITE=True is not permitted in production. Configure PostgreSQL via DATABASE_URL."
+            )
+        return {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": base_dir / "db.sqlite3",
+            "OPTIONS": {
+                "timeout": 30,
+                "transaction_mode": "IMMEDIATE",
+            },
+            "TEST": {
+                "NAME": base_dir / ".test_db.sqlite3",
+            },
+        }
+
+    cleaned_url = (database_url or "").strip()
+    if cleaned_url:
+        cfg = dj_database_url.parse(
+            cleaned_url,
+            conn_max_age=conn_max_age,
+            conn_health_checks=True,
+        )
+        if is_production and cfg.get("ENGINE") != "django.db.backends.postgresql":
+            raise ImproperlyConfigured(
+                f"Production DATABASE_URL must use PostgreSQL (got '{cfg.get('ENGINE')}')."
+            )
+        return cfg
+
+    cleaned_pg_db = (postgres_db or "").strip()
+    if cleaned_pg_db:
+        cleaned_password = (postgres_password or "").strip()
+        cleaned_host = (postgres_host or "localhost").strip()
+        if is_production and not cleaned_password:
+            raise ImproperlyConfigured("POSTGRES_PASSWORD must be set in production.")
+        return {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": cleaned_pg_db,
+            "USER": (postgres_user or "commercehub").strip(),
+            "PASSWORD": cleaned_password,
+            "HOST": cleaned_host,
+            "PORT": (postgres_port or "5432").strip(),
+            "CONN_MAX_AGE": conn_max_age,
+            "CONN_HEALTH_CHECKS": True,
+        }
+
+    raise ImproperlyConfigured(
+        "Database configuration is missing. Set DATABASE_URL (or POSTGRES_DB) for PostgreSQL, "
+        "or explicitly set USE_SQLITE=True for local development/testing."
+    )
