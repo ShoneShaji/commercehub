@@ -6,6 +6,23 @@ Designed around strict server-side and database-level integrity: row-locked tran
 
 ---
 
+## Live Deployment
+
+| Resource | URL / Details |
+|---|---|
+| **Hosting Provider** | **Railway** (Dockerized Gunicorn web + Celery Worker + Celery Beat + Managed PostgreSQL 16 + Managed Redis) |
+| **Public Storefront URL** | https://web-production-fe295a07.up.railway.app/ |
+| **Admin Dashboard URL** | https://web-production-fe295a07.up.railway.app/dashboard/ |
+| **API Base URL** | https://web-production-fe295a07.up.railway.app/api/ |
+| **Swagger / OpenAPI Docs URL** | https://web-production-fe295a07.up.railway.app/api/docs/ |
+| **ReDoc URL** | https://web-production-fe295a07.up.railway.app/api/redoc/ |
+| **Health Check URL** | https://web-production-fe295a07.up.railway.app/health/ |
+| **Database Persistence** | Railway Managed PostgreSQL 16 attached to persistent volume `postgres-volume` (plus managed Redis on `redis-volume`) |
+
+> Evaluator admin/customer credentials are shared privately in the submission message (never committed to this repository).
+
+---
+
 ## 1. Project Overview, Assumptions & Tech Stack
 
 ### Interfaces
