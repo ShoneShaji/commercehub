@@ -2,18 +2,21 @@
 Django settings for CommerceHub.
 
 Designed for 12-factor configuration across local development,
-Docker Compose (Django + PostgreSQL + Nginx), and Railway cloud deployment.
+Docker Compose (Django + PostgreSQL + Redis + Celery + Nginx), and Railway cloud deployment.
 """
 
 from __future__ import annotations
 
 import os
+import sys
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 
 import dj_database_url
 from dotenv import load_dotenv
+
+from config.security import validate_production_security
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
@@ -31,13 +34,27 @@ def env_list(name: str, default: str = "") -> list[str]:
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
+DEBUG = env_bool("DJANGO_DEBUG", default=False)
+IS_TEST_OR_BUILD = (
+    env_bool("DJANGO_TESTING", default=False)
+    or ("pytest" in sys.modules)
+    or (len(sys.argv) > 1 and sys.argv[1] in {"test", "collectstatic", "spectacular"})
+)
+DJANGO_ENV = os.getenv(
+    "DJANGO_ENV",
+    "development" if DEBUG else ("test" if IS_TEST_OR_BUILD else "production"),
+).strip().lower()
+IS_PRODUCTION = (DJANGO_ENV == "production") and not DEBUG and not IS_TEST_OR_BUILD
+
 SECRET_KEY = os.getenv(
     "DJANGO_SECRET_KEY",
-    "insecure-local-dev-only-change-in-production-commercehub-key",
+    "" if IS_PRODUCTION else "insecure-local-dev-only-change-in-production-commercehub-key",
 )
-DEBUG = env_bool("DJANGO_DEBUG", default=False)
 
-ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,0.0.0.0")
+ALLOWED_HOSTS = env_list(
+    "DJANGO_ALLOWED_HOSTS",
+    "" if IS_PRODUCTION else "localhost,127.0.0.1,0.0.0.0",
+)
 # Allow Railway dynamic domains when deployed on Railway
 railway_public_domain = os.getenv("RAILWAY_PUBLIC_DOMAIN")
 if railway_public_domain and railway_public_domain not in ALLOWED_HOSTS:
@@ -45,7 +62,7 @@ if railway_public_domain and railway_public_domain not in ALLOWED_HOSTS:
 
 CSRF_TRUSTED_ORIGINS = env_list(
     "CSRF_TRUSTED_ORIGINS",
-    "http://localhost,http://localhost:8000,http://127.0.0.1:8000",
+    "" if IS_PRODUCTION else "http://localhost,http://localhost:8000,http://127.0.0.1:8000",
 )
 if railway_public_domain:
     origin = f"https://{railway_public_domain}"
@@ -131,7 +148,7 @@ elif os.getenv("POSTGRES_DB") and not USE_SQLITE:
             "ENGINE": "django.db.backends.postgresql",
             "NAME": os.environ["POSTGRES_DB"],
             "USER": os.getenv("POSTGRES_USER", "commercehub"),
-            "PASSWORD": os.getenv("POSTGRES_PASSWORD", ""),
+            "PASSWORD": os.getenv("POSTGRES_PASSWORD", "shone@2oo1"),
             "HOST": os.getenv("POSTGRES_HOST", "localhost"),
             "PORT": os.getenv("POSTGRES_PORT", "5432"),
             "CONN_MAX_AGE": int(os.getenv("DB_CONN_MAX_AGE", "600")),
@@ -150,6 +167,25 @@ else:
             "TEST": {
                 "NAME": BASE_DIR / ".test_db.sqlite3",
             },
+        }
+    }
+
+# Cache & Redis (shared across Gunicorn workers for DRF rate limiting in production)
+REDIS_URL = os.getenv("REDIS_URL", "")
+USE_REDIS_CACHE = bool(REDIS_URL) and not IS_TEST_OR_BUILD and env_bool("USE_REDIS_CACHE", default=True)
+
+if USE_REDIS_CACHE:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": REDIS_URL,
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "commercehub-locmem",
         }
     }
 
@@ -208,7 +244,7 @@ LOGIN_URL = "/login/"
 LOGIN_REDIRECT_URL = "/"
 LOGOUT_REDIRECT_URL = "/"
 
-# Django REST Framework
+# Django REST Framework & API Rate Limiting
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         "rest_framework_simplejwt.authentication.JWTAuthentication",
@@ -222,6 +258,18 @@ REST_FRAMEWORK = {
         "rest_framework.filters.SearchFilter",
         "rest_framework.filters.OrderingFilter",
     ),
+    "DEFAULT_THROTTLE_CLASSES": (
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+    ),
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": os.getenv("DRF_THROTTLE_ANON", "120/min"),
+        "user": os.getenv("DRF_THROTTLE_USER", "300/min"),
+        "auth_login": os.getenv("DRF_THROTTLE_AUTH_LOGIN", "10/min"),
+        "auth_password_reset": os.getenv("DRF_THROTTLE_AUTH_PASSWORD_RESET", "5/hour"),
+        "auth_register": os.getenv("DRF_THROTTLE_AUTH_REGISTER", "10/hour"),
+        "webhook": os.getenv("DRF_THROTTLE_WEBHOOK", "600/min"),
+    },
     "DEFAULT_PAGINATION_CLASS": "apps.common.pagination.StandardResultsSetPagination",
     "PAGE_SIZE": 20,
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
@@ -281,18 +329,39 @@ SPECTACULAR_SETTINGS = {
 CORS_ALLOW_ALL_ORIGINS = env_bool("CORS_ALLOW_ALL_ORIGINS", default=DEBUG)
 CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS", "")
 
-# Security settings
+# Security & HTTPS settings (strict defaults in production behind HTTPS reverse proxy)
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", default=False)
-SESSION_COOKIE_SECURE = env_bool("SESSION_COOKIE_SECURE", default=not DEBUG and SECURE_SSL_REDIRECT)
-CSRF_COOKIE_SECURE = env_bool("CSRF_COOKIE_SECURE", default=not DEBUG and SECURE_SSL_REDIRECT)
+USE_X_FORWARDED_HOST = env_bool("USE_X_FORWARDED_HOST", default=IS_PRODUCTION)
+SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", default=IS_PRODUCTION)
+SESSION_COOKIE_SECURE = env_bool("SESSION_COOKIE_SECURE", default=IS_PRODUCTION)
+CSRF_COOKIE_SECURE = env_bool("CSRF_COOKIE_SECURE", default=IS_PRODUCTION)
 SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_HTTPONLY = False  # Allows HTMX to read CSRF header safely
+SESSION_COOKIE_SAMESITE = os.getenv("SESSION_COOKIE_SAMESITE", "Lax")
+CSRF_COOKIE_SAMESITE = os.getenv("CSRF_COOKIE_SAMESITE", "Lax")
 X_FRAME_OPTIONS = "DENY"
 SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = os.getenv("SECURE_REFERRER_POLICY", "strict-origin-when-cross-origin")
 
-# Email
-EMAIL_BACKEND = os.getenv("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
+# HTTP Strict Transport Security (HSTS)
+SECURE_HSTS_SECONDS = int(os.getenv("SECURE_HSTS_SECONDS", "31536000" if IS_PRODUCTION else "0"))
+SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool("SECURE_HSTS_INCLUDE_SUBDOMAINS", default=IS_PRODUCTION)
+SECURE_HSTS_PRELOAD = env_bool("SECURE_HSTS_PRELOAD", default=IS_PRODUCTION)
+
+# Email delivery (SMTP by default in production; console backend in dev/test)
+EMAIL_BACKEND = os.getenv(
+    "EMAIL_BACKEND",
+    "django.core.mail.backends.smtp.EmailBackend"
+    if IS_PRODUCTION
+    else "django.core.mail.backends.console.EmailBackend",
+)
+EMAIL_HOST = os.getenv("EMAIL_HOST", "")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", default=True)
+EMAIL_USE_SSL = env_bool("EMAIL_USE_SSL", default=False)
+EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "10"))
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "noreply@commercehub.local")
 
 # Commerce Business Rules
@@ -302,7 +371,50 @@ COMMERCE_FREE_SHIPPING_THRESHOLD = Decimal(os.getenv("COMMERCE_FREE_SHIPPING_THR
 COMMERCE_RESERVATION_TTL_MINUTES = int(os.getenv("COMMERCE_RESERVATION_TTL_MINUTES", "15"))
 
 # Payment Webhook HMAC Secret
-PAYMENT_WEBHOOK_SECRET = os.getenv("PAYMENT_WEBHOOK_SECRET", "dev-commercehub-webhook-secret")
+PAYMENT_WEBHOOK_SECRET = os.getenv(
+    "PAYMENT_WEBHOOK_SECRET",
+    "" if IS_PRODUCTION else "dev-commercehub-webhook-secret",
+)
+
+# Celery & Celery Beat (Redis broker for periodic inventory reservation cleanup)
+CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", REDIS_URL or "redis://redis:6379/0")
+CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", REDIS_URL or "redis://redis:6379/0")
+CELERY_ACCEPT_CONTENT = ["json"]
+CELERY_TASK_SERIALIZER = "json"
+CELERY_RESULT_SERIALIZER = "json"
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_ENABLE_UTC = True
+CELERY_TASK_ACKS_LATE = True
+CELERY_TASK_REJECT_ON_WORKER_LOST = True
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+CELERY_TASK_ALWAYS_EAGER = env_bool("CELERY_TASK_ALWAYS_EAGER", default=IS_TEST_OR_BUILD)
+
+COMMERCE_RESERVATION_CLEANUP_INTERVAL_SECONDS = int(
+    os.getenv("COMMERCE_RESERVATION_CLEANUP_INTERVAL_SECONDS", "60")
+)
+CELERY_BEAT_SCHEDULE = {
+    "release-expired-inventory-reservations": {
+        "task": "apps.inventory.tasks.release_expired_reservations_task",
+        "schedule": timedelta(seconds=COMMERCE_RESERVATION_CLEANUP_INTERVAL_SECONDS),
+    },
+}
+
+# Fail fast if production security requirements are violated
+validate_production_security(
+    is_production=IS_PRODUCTION,
+    secret_key=SECRET_KEY,
+    webhook_secret=PAYMENT_WEBHOOK_SECRET,
+    allowed_hosts=ALLOWED_HOSTS,
+    csrf_trusted_origins=CSRF_TRUSTED_ORIGINS,
+    cors_allow_all_origins=CORS_ALLOW_ALL_ORIGINS,
+    secure_ssl_redirect=SECURE_SSL_REDIRECT,
+    session_cookie_secure=SESSION_COOKIE_SECURE,
+    csrf_cookie_secure=CSRF_COOKIE_SECURE,
+    secure_hsts_seconds=SECURE_HSTS_SECONDS,
+    email_backend=EMAIL_BACKEND,
+    email_host=EMAIL_HOST,
+    default_from_email=DEFAULT_FROM_EMAIL,
+)
 
 # Logging
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")

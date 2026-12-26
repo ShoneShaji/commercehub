@@ -207,21 +207,25 @@ CommerceHub includes [`Dockerfile`](Dockerfile), [`railway.toml`](railway.toml),
 
 ### Step-by-Step Railway Deployment
 1. Push this repository to GitHub.
-2. In **Railway**, create a new project -> **Add PostgreSQL** (managed persistent PostgreSQL with volume storage and automated snapshots on paid plans; check Railway's current Hobby/Trial terms before relying on free credits).
+2. In **Railway**, create a new project -> **Add PostgreSQL** and **Add Redis** (managed persistent PostgreSQL + Redis broker for Celery & shared rate-limit cache; check Railway's current Hobby/Trial terms before relying on free credits).
 3. Add a **Web Service** linked to your GitHub repo. Railway automatically detects `railway.toml` and builds from `Dockerfile`.
-4. Configure environment variables on the Web Service:
-   - `DATABASE_URL=${{Postgres.DATABASE_URL}}`
-   - `DJANGO_SECRET_KEY=<strong-random-64-char-secret>`
+4. (Recommended) Add two companion services from the same repo for periodic inventory expiration:
+   - **Celery Worker**: start command `celery -A config worker -l info --concurrency=2`
+   - **Celery Beat**: start command `celery -A config beat -l info --schedule=/tmp/celerybeat-schedule`
+5. Configure environment variables on the Web, Worker, and Beat services:
+   - `DJANGO_ENV=production`
    - `DJANGO_DEBUG=False`
-   - `SECURE_SSL_REDIRECT=True`
-   - `SESSION_COOKIE_SECURE=True`
-   - `CSRF_COOKIE_SECURE=True`
-   - `PAYMENT_WEBHOOK_SECRET=<strong-random-webhook-secret>`
+   - `DATABASE_URL=${{Postgres.DATABASE_URL}}`
+   - `REDIS_URL=${{Redis.REDIS_URL}}`
+   - `DJANGO_SECRET_KEY=<strong-random-64-char-secret>` (must be >= 50 chars, high entropy)
+   - `PAYMENT_WEBHOOK_SECRET=<strong-random-webhook-secret>` (must be >= 32 chars)
    - `DJANGO_ALLOWED_HOSTS=<your-app>.up.railway.app`
    - `CSRF_TRUSTED_ORIGINS=https://<your-app>.up.railway.app`
-5. **Controlled Migrations**: `railway.toml` sets `preDeployCommand = ["python", "manage.py", "migrate", "--noinput"]` so migrations execute once per release before traffic shifts to new containers — never concurrently across Gunicorn workers.
-6. **Health Checks**: Railway polls `/health/`, which verifies both WSGI responsiveness and `SELECT 1` against PostgreSQL.
-7. **Static & Media Files**:
+   - `SECURE_SSL_REDIRECT=True`, `SESSION_COOKIE_SECURE=True`, `CSRF_COOKIE_SECURE=True`, `SECURE_HSTS_SECONDS=31536000`
+   - `EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend`, `EMAIL_HOST`, `EMAIL_PORT=587`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS=True`, `DEFAULT_FROM_EMAIL=noreply@<your-domain>`
+6. **Controlled Migrations**: `railway.toml` sets `preDeployCommand = ["python", "manage.py", "migrate", "--noinput"]` so migrations execute once per release before traffic shifts to new containers — never concurrently across Gunicorn workers.
+7. **Health Checks**: Railway polls `/health/`, which verifies both WSGI responsiveness and `SELECT 1` against PostgreSQL.
+8. **Static & Media Files**:
    - Static files are collected during the Docker image build and served via WhiteNoise (and Nginx in Docker Compose).
    - Because cloud container filesystems are ephemeral, set `USE_S3_MEDIA=True` along with S3 or Cloudflare R2 credentials (`AWS_STORAGE_BUCKET_NAME`, `AWS_S3_ENDPOINT_URL`, etc.) for durable user-uploaded product images in production.
 
@@ -244,9 +248,11 @@ Similarly, admin stock adjustments lock the exact same `Inventory` row and rejec
 ### 6.2 Exactly-Once Stock Release
 `StockReservation` tracks per-order-item holds (`ACTIVE -> COMMITTED | RELEASED | EXPIRED`). `release_order_reservations()` locks reservation rows with `SELECT ... FOR UPDATE` filtered strictly to `status=ACTIVE`. Even if cancellation or a failed payment webhook fires twice concurrently, only the first call finds `ACTIVE` rows; subsequent calls return `0` with zero side effects.
 
-### 6.3 Checkout & Webhook Idempotency
+### 6.3 Checkout, Webhook Idempotency & Payment–Order Consistency
 - **Checkout**: `Order` defines a partial unique constraint `uq_order_customer_idempotency` on `(customer, idempotency_key)` plus a SHA-256 `idempotency_payload_hash`. Retrying with the same key and payload returns `200 OK` with `X-Idempotent-Replay: true`; reusing the key with a modified payload returns `409 Conflict`.
-- **Webhooks**: `WebhookEvent.event_id` has a database `UNIQUE` constraint. Inside `transaction.atomic()`, the handler verifies HMAC-SHA256 (`hmac.compare_digest`), checks/inserts `event_id` under `select_for_update()`, and skips already-processed events safely.
+- **Webhooks**: `WebhookEvent.event_id` has a database `UNIQUE` constraint. Inside `transaction.atomic()`, the handler verifies HMAC-SHA256 (`hmac.compare_digest`), strictly validates the JSON schema and exact `amount` + `currency` match against the stored `Payment`, acquires locks in canonical order (`Order` before `Payment` to avoid deadlocks with `cancel_order`), and skips already-processed `event_id`s safely.
+- **Paid-Order Cancellation**: Cancelling a `CONFIRMED` or `PROCESSING` order atomically restocks committed inventory AND automatically refunds the remaining unrefunded balance of any `SUCCEEDED`/`PARTIALLY_REFUNDED` payments (`Refund` created + `Payment.status = REFUNDED`), strictly once.
+- **Late-Payment Compensation**: If a `payment.succeeded` webhook arrives after a reservation has expired (whether or not the expiry sweeper has run yet), after the order was cancelled/failed, or as a duplicate capture on an already-confirmed order, CommerceHub never confirms the order or oversells stock—instead, it releases any lingering expired holds, marks the order `CANCELLED` if still `PENDING`, and automatically issues a full compensation `Refund` (`Payment.status = REFUNDED`) with full `OrderStatusHistory` auditability.
 
 ### 6.4 Integrating a Real Provider (Stripe / Razorpay)
 To swap the simulated gateway for **Stripe** or **Razorpay**:
@@ -262,6 +268,13 @@ To swap the simulated gateway for **Stripe** or **Razorpay**:
   - `idx_order_item_prod_order` & `idx_order_item_cat_name` speed up best-selling products and top category rollups.
   - `idx_res_status_expires (status, expires_at)` makes expired-reservation sweeps an index-only range scan.
 - **Streaming CSV Export**: Uses `.iterator(chunk_size=500)` + a Python generator (`stream_csv_rows`) + `StreamingHttpResponse` for `O(1)` memory overhead.
+
+### 6.6 Production Security & Rate Limiting
+- **Fail-Fast Production Validation (`config/security.py`)**: When `DJANGO_ENV=production` (`DEBUG=False`), startup refuses to boot with weak/placeholder `DJANGO_SECRET_KEY` (< 50 chars) or `PAYMENT_WEBHOOK_SECRET` (< 32 chars), wildcard `ALLOWED_HOSTS`, non-HTTPS `CSRF_TRUSTED_ORIGINS`, disabled HTTPS cookies/HSTS (`SECURE_HSTS_SECONDS < 31536000`), wildcard CORS, or console/dummy email backends.
+- **API Rate Limiting**: DRF throttling protects anonymous (`120/min`) and authenticated (`300/min`) traffic globally, with stricter scoped limits on login (`10/min`), registration (`10/hour`), and password reset (`5/hour`), backed by Redis in multi-worker production deployments.
+
+### 6.7 Automated Reservation Expiry (Celery + Celery Beat + Redis)
+- `apps.inventory.tasks.release_expired_reservations_task` runs periodically via **Celery Beat** (default every `60s`, configurable via `COMMERCE_RESERVATION_CLEANUP_INTERVAL_SECONDS`) with automatic exponential-backoff retries on transient DB errors, complemented by opportunistic release on checkout and the `manage.py release_expired_reservations` CLI command.
 
 ---
 
@@ -289,7 +302,6 @@ Coverage includes:
 ---
 
 ## 8. Known Limitations, Trade-offs & Future Improvements
-1. **Sync Expiration Sweep**: Currently expired reservations are reclaimed opportunistically during checkout or via `manage.py release_expired_reservations`. At scale, run this on a Celery Beat / cron worker every minute.
-2. **Offset vs. Keyset Pagination**: Page-number pagination (`PageNumberPagination`) is simple for UIs, but at 100k+ products deep offsets (`OFFSET 50000`) degrade; migrating public listings to cursor/keyset pagination + PostgreSQL full-text `GIN` (`SearchVector`) indexes would scale catalog search to millions of rows.
-3. **Cache Layer**: Adding Redis caching for read-heavy public catalog pages and short-TTL dashboard KPI summaries would significantly reduce primary PostgreSQL read load under traffic spikes.
-4. **Read Replicas & Async Outbox**: At higher write throughput, routing analytics/CSV exports to a PostgreSQL read replica and emitting transactional outbox events for emails/fulfillment webhooks would isolate checkout latency from reporting queries.
+1. **Offset vs. Keyset Pagination**: Page-number pagination (`PageNumberPagination`) is simple for UIs, but at 100k+ products deep offsets (`OFFSET 50000`) degrade; migrating public listings to cursor/keyset pagination + PostgreSQL full-text `GIN` (`SearchVector`) indexes would scale catalog search to millions of rows.
+2. **Catalog & KPI Caching**: Redis is already wired for Celery and DRF throttling; adding short-TTL Redis caching for public catalog pages and dashboard KPI summaries would further reduce primary PostgreSQL read load under traffic spikes.
+3. **Read Replicas & Async Outbox**: At higher write throughput, routing analytics/CSV exports to a PostgreSQL read replica and emitting transactional outbox events for emails/fulfillment webhooks would isolate checkout latency from reporting queries.

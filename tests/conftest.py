@@ -7,6 +7,7 @@ from decimal import Decimal
 from typing import Callable
 
 import pytest
+from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -15,6 +16,14 @@ from apps.accounts.models import Address, User, UserRole
 from apps.cart.models import Coupon, DiscountType
 from apps.catalog.models import Category, Product
 from apps.inventory.services import adjust_stock
+
+
+@pytest.fixture(autouse=True)
+def clear_throttle_cache():
+    """Ensure DRF rate-limit buckets do not bleed between independent test cases."""
+    cache.clear()
+    yield
+    cache.clear()
 
 
 @pytest.fixture

@@ -1,5 +1,7 @@
 """Payment, Refund, and Webhook serializers."""
 
+from decimal import Decimal
+
 from rest_framework import serializers
 
 from apps.payments.models import Payment, Refund
@@ -71,4 +73,6 @@ class PaymentWebhookSerializer(serializers.Serializer):
     event_id = serializers.CharField(max_length=128)
     event_type = serializers.ChoiceField(choices=["payment.succeeded", "payment.failed"])
     transaction_reference = serializers.CharField(max_length=64)
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.00"))
+    currency = serializers.CharField(min_length=3, max_length=3)
     failure_reason = serializers.CharField(max_length=255, required=False, allow_blank=True)

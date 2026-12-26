@@ -187,12 +187,15 @@ class PaymentWebhookView(APIView):
             signature=signature,
             payload=payload,
         )
+        metadata = (event.payment.metadata or {}) if event.payment else {}
         return Response(
             {
                 "event_id": event.event_id,
                 "event_type": event.event_type,
                 "newly_processed": newly_processed,
                 "already_processed": not newly_processed,
+                "late_payment_compensated": bool(metadata.get("late_payment_compensated", False)),
+                "compensation_refund_reference": metadata.get("compensation_refund_reference"),
             },
             status=status.HTTP_200_OK,
         )

@@ -8,7 +8,7 @@ from django.conf import settings
 from django.contrib.auth import logout as django_logout
 from django.core.mail import send_mail
 from drf_spectacular.utils import extend_schema
-from rest_framework import status, viewsets
+from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.request import Request
@@ -18,7 +18,12 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenRefreshView
 
 from apps.accounts.models import Address, User
-from apps.accounts.permissions import IsAdminOrSuperAdmin, IsOwnerOrAdmin
+from apps.accounts.permissions import CanManageUserAccount, IsAdminOrSuperAdmin, IsOwnerOrAdmin
+from apps.common.throttling import (
+    LoginRateThrottle,
+    PasswordResetRateThrottle,
+    RegisterRateThrottle,
+)
 from apps.accounts.serializers import (
     AddressSerializer,
     AdminUserSerializer,
@@ -45,6 +50,7 @@ def _issue_jwt_pair(user: User) -> dict[str, str]:
 @extend_schema(tags=["Auth"])
 class RegisterView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [RegisterRateThrottle]
 
     @extend_schema(request=RegisterSerializer, responses={201: dict})
     def post(self, request: Request) -> Response:
@@ -63,6 +69,7 @@ class RegisterView(APIView):
 @extend_schema(tags=["Auth"])
 class LoginView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [LoginRateThrottle]
 
     @extend_schema(request=LoginSerializer, responses={200: dict})
     def post(self, request: Request) -> Response:
@@ -129,6 +136,7 @@ class ChangePasswordView(APIView):
 @extend_schema(tags=["Auth"])
 class PasswordResetRequestView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [PasswordResetRateThrottle]
 
     @extend_schema(request=PasswordResetRequestSerializer, responses={200: dict})
     def post(self, request: Request) -> Response:
@@ -156,6 +164,7 @@ class PasswordResetRequestView(APIView):
 @extend_schema(tags=["Auth"])
 class PasswordResetConfirmView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [PasswordResetRateThrottle]
 
     @extend_schema(request=PasswordResetConfirmSerializer, responses={200: dict})
     def post(self, request: Request) -> Response:
@@ -181,11 +190,16 @@ class AddressViewSet(viewsets.ModelViewSet):
 
 
 @extend_schema(tags=["Admin Management"])
-class AdminUserViewSet(viewsets.ModelViewSet):
+class AdminUserViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.UpdateModelMixin,
+    viewsets.GenericViewSet,
+):
     """Admin user management supporting account activation/deactivation and filtering."""
 
     serializer_class = AdminUserSerializer
-    permission_classes = [IsAdminOrSuperAdmin]
+    permission_classes = [IsAdminOrSuperAdmin, CanManageUserAccount]
     queryset = User.objects.all()
     http_method_names = ["get", "patch", "post", "head", "options"]
     filterset_fields = ["role", "is_active"]

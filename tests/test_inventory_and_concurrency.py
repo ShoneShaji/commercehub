@@ -8,7 +8,7 @@ from decimal import Decimal
 import threading
 
 import pytest
-from django.db import close_old_connections
+from django.db import connections
 from django.utils import timezone
 
 from apps.accounts.models import Address, User, UserRole
@@ -145,7 +145,7 @@ def test_concurrent_purchases_for_final_unit_prevent_overselling():
     barrier = threading.Barrier(2)
 
     def attempt_checkout(user: User, addr_id: int) -> str:
-        close_old_connections()
+        connections.close_all()
         try:
             barrier.wait(timeout=5)
             checkout_cart(user=user, shipping_address_id=addr_id, idempotency_key=f"race-{user.id}")
@@ -153,7 +153,7 @@ def test_concurrent_purchases_for_final_unit_prevent_overselling():
         except InsufficientStockError:
             return "OUT_OF_STOCK"
         finally:
-            close_old_connections()
+            connections.close_all()
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         f1 = pool.submit(attempt_checkout, u1, a1.id)

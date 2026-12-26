@@ -197,7 +197,7 @@ def checkout_cart(
                     return existing, False
 
             cart = get_or_create_cart(user)
-            cart = Cart.objects.select_for_update().select_related("coupon").get(pk=cart.pk)
+            cart = Cart.objects.select_for_update(of=("self",)).select_related("coupon").get(pk=cart.pk)
 
             cart_items = list(
                 CartItem.objects.filter(cart=cart)
@@ -349,8 +349,9 @@ def cancel_order(
 
     previous_status = order.status
     cancel_reason = reason.strip() or ("Cancelled by admin" if actor.is_admin_role else "Cancelled by customer")
+    refund_refs: list[str] = []
 
-    # Release ACTIVE holds (if PENDING) or restock COMMITTED items (if CONFIRMED/PROCESSING)
+    # Release ACTIVE holds (if PENDING) or restock COMMITTED items + refund paid payments (if CONFIRMED/PROCESSING)
     if previous_status == OrderStatus.PENDING:
         release_order_reservations(
             order=order,
@@ -358,21 +359,33 @@ def cancel_order(
             actor=actor,
         )
     else:
+        from apps.payments.services import refund_order_payments
+
         restock_committed_order(
             order=order,
             reason=f"Paid order {order.order_number} cancelled before dispatch: {cancel_reason}",
             actor=actor,
         )
+        refunds = refund_order_payments(
+            order=order,
+            reason=f"Automatic refund on cancellation of order {order.order_number}: {cancel_reason}",
+            actor=actor,
+        )
+        refund_refs = [r.refund_reference for r in refunds]
 
     order.status = OrderStatus.CANCELLED
     order.save(update_fields=["status", "updated_at"])
+
+    history_reason = cancel_reason
+    if refund_refs:
+        history_reason = f"{cancel_reason} (Automatic refund issued: {', '.join(refund_refs)})"
 
     OrderStatusHistory.objects.create(
         order=order,
         from_status=previous_status,
         to_status=OrderStatus.CANCELLED,
         changed_by=actor,
-        reason=cancel_reason,
+        reason=history_reason,
     )
     return order
 

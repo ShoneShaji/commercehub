@@ -7,7 +7,7 @@ from django.contrib.auth.tokens import default_token_generator
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 
-from apps.accounts.models import UserRole
+from apps.accounts.models import User, UserRole
 
 
 @pytest.mark.django_db
@@ -139,3 +139,126 @@ class TestAuthAndPermissions:
         assert bob_client.post(f"/api/orders/{order_id}/cancel/").status_code == 404
         assert bob_client.get(f"/api/payments/{payment_id}/").status_code == 404
         assert bob_client.post("/api/payments/initiate/", {"order_id": order_id}, format="json").status_code == 403
+
+    def test_admin_cannot_modify_deactivate_or_demote_super_admin(
+        self, auth_client, admin_user, super_admin
+    ):
+        client = auth_client(admin_user)
+        original_name = super_admin.full_name
+
+        # Admin must not deactivate Super Admin via PATCH or toggle-active
+        assert client.patch(
+            f"/api/auth/admin/users/{super_admin.id}/",
+            {"is_active": False},
+            format="json",
+        ).status_code == 403
+        assert client.post(
+            f"/api/auth/admin/users/{super_admin.id}/toggle-active/",
+            format="json",
+        ).status_code == 403
+
+        # Admin must not demote Super Admin or edit Super Admin profile fields via PATCH
+        assert client.patch(
+            f"/api/auth/admin/users/{super_admin.id}/",
+            {"role": UserRole.CUSTOMER},
+            format="json",
+        ).status_code == 403
+        assert client.patch(
+            f"/api/auth/admin/users/{super_admin.id}/",
+            {"full_name": "Unauthorized Edit"},
+            format="json",
+        ).status_code == 403
+
+        super_admin.refresh_from_db()
+        assert super_admin.is_active is True
+        assert super_admin.role == UserRole.SUPER_ADMIN
+        assert super_admin.full_name == original_name
+
+    def test_only_super_admin_can_change_roles(
+        self, auth_client, admin_user, super_admin, customer_user
+    ):
+        other_admin = User.objects.create_user(
+            email="admin2@example.com",
+            password="AdminPassword123!",
+            full_name="Second Admin",
+            role=UserRole.ADMIN,
+        )
+        admin_client = auth_client(admin_user)
+
+        # Regular Admin cannot promote a customer or demote another admin
+        assert admin_client.patch(
+            f"/api/auth/admin/users/{customer_user.id}/",
+            {"role": UserRole.ADMIN},
+            format="json",
+        ).status_code == 403
+        assert admin_client.patch(
+            f"/api/auth/admin/users/{other_admin.id}/",
+            {"role": UserRole.CUSTOMER},
+            format="json",
+        ).status_code == 403
+
+        # Regular Admin CAN still deactivate and reactivate a customer
+        deactivate_resp = admin_client.patch(
+            f"/api/auth/admin/users/{customer_user.id}/",
+            {"is_active": False},
+            format="json",
+        )
+        assert deactivate_resp.status_code == 200
+        customer_user.refresh_from_db()
+        assert customer_user.is_active is False
+
+        # Super Admin CAN promote and demote users, syncing is_staff and is_superuser
+        super_client = auth_client(super_admin)
+        promote = super_client.patch(
+            f"/api/auth/admin/users/{customer_user.id}/",
+            {"role": UserRole.ADMIN, "is_active": True},
+            format="json",
+        )
+        assert promote.status_code == 200
+        customer_user.refresh_from_db()
+        assert customer_user.role == UserRole.ADMIN
+        assert customer_user.is_staff is True
+        assert customer_user.is_superuser is False
+
+        demote = super_client.patch(
+            f"/api/auth/admin/users/{customer_user.id}/",
+            {"role": UserRole.CUSTOMER},
+            format="json",
+        )
+        assert demote.status_code == 200
+        customer_user.refresh_from_db()
+        assert customer_user.role == UserRole.CUSTOMER
+        assert customer_user.is_staff is False
+        assert customer_user.is_superuser is False
+
+    def test_admins_cannot_deactivate_or_demote_themselves(
+        self, auth_client, admin_user, super_admin
+    ):
+        admin_client = auth_client(admin_user)
+        assert admin_client.patch(
+            f"/api/auth/admin/users/{admin_user.id}/",
+            {"is_active": False},
+            format="json",
+        ).status_code == 400
+        assert admin_client.post(
+            f"/api/auth/admin/users/{admin_user.id}/toggle-active/",
+            format="json",
+        ).status_code == 400
+
+        super_client = auth_client(super_admin)
+        assert super_client.patch(
+            f"/api/auth/admin/users/{super_admin.id}/",
+            {"is_active": False},
+            format="json",
+        ).status_code == 400
+        assert super_client.patch(
+            f"/api/auth/admin/users/{super_admin.id}/",
+            {"role": UserRole.CUSTOMER},
+            format="json",
+        ).status_code == 400
+
+        admin_user.refresh_from_db()
+        super_admin.refresh_from_db()
+        assert admin_user.is_active is True
+        assert super_admin.is_active is True
+        assert super_admin.role == UserRole.SUPER_ADMIN

@@ -51,7 +51,7 @@ def locked_inventories(product_ids: Iterable[int]) -> Iterator[dict[int, Invento
         yield {}
         return
     rows = list(
-        Inventory.objects.select_for_update()
+        Inventory.objects.select_for_update(of=("self",))
         .select_related("product")
         .filter(product_id__in=sorted_ids)
         .order_by("product_id")
@@ -265,7 +265,7 @@ def commit_order_reservations(*, order: Order, actor: User | None = None) -> int
     Decrements both `on_hand` and `reserved`. Idempotent if already committed.
     """
     active_reservations = list(
-        StockReservation.objects.select_for_update()
+        StockReservation.objects.select_for_update(of=("self",))
         .select_related("inventory__product")
         .filter(order=order, status=ReservationStatus.ACTIVE)
         .order_by("inventory__product_id")
@@ -326,7 +326,7 @@ def release_order_reservations(
     so stock is released EXACTLY ONCE.
     """
     active_reservations = list(
-        StockReservation.objects.select_for_update()
+        StockReservation.objects.select_for_update(of=("self",))
         .select_related("inventory__product")
         .filter(order=order, status=ReservationStatus.ACTIVE)
         .order_by("inventory__product_id")
@@ -383,7 +383,7 @@ def restock_committed_order(*, order: Order, reason: str, actor: User | None = N
     Transitions COMMITTED reservations -> RELEASED once and increments `on_hand`.
     """
     committed_reservations = list(
-        StockReservation.objects.select_for_update()
+        StockReservation.objects.select_for_update(of=("self",))
         .select_related("inventory__product")
         .filter(order=order, status=ReservationStatus.COMMITTED)
         .order_by("inventory__product_id")

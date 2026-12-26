@@ -8,6 +8,7 @@ from django.contrib.auth.tokens import default_token_generator
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.accounts.models import Address, User, UserRole
@@ -21,7 +22,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
 
 
 class AdminUserSerializer(serializers.ModelSerializer):
-    """Admin serializer allowing activation/deactivation and role inspection."""
+    """Admin serializer enforcing strict role-hierarchy and self-protection boundaries."""
 
     class Meta:
         model = User
@@ -30,9 +31,40 @@ class AdminUserSerializer(serializers.ModelSerializer):
 
     def validate_role(self, value: str) -> str:
         request = self.context.get("request")
-        if request and not request.user.is_super_admin and value != UserRole.CUSTOMER:
-            raise serializers.ValidationError("Only Super Admins can assign Admin or Super Admin roles.")
+        actor = getattr(request, "user", None) if request else None
+        if actor is not None and not actor.is_super_admin:
+            if self.instance is None and value != UserRole.CUSTOMER:
+                raise PermissionDenied("Only Super Admins can assign Admin or Super Admin roles.")
+            if self.instance is not None and value != self.instance.role:
+                raise PermissionDenied("Only Super Admins can change user roles.")
         return value
+
+    def validate(self, attrs: dict) -> dict:
+        request = self.context.get("request")
+        actor = getattr(request, "user", None) if request else None
+        target: User | None = self.instance
+
+        if actor is not None and target is not None:
+            if target.is_super_admin and not actor.is_super_admin:
+                raise PermissionDenied("Only Super Admins can modify Super Admin accounts.")
+
+            if "role" in attrs and attrs["role"] != target.role:
+                if not actor.is_super_admin:
+                    raise PermissionDenied("Only Super Admins can change user roles.")
+                if target.pk == actor.pk:
+                    raise serializers.ValidationError({"role": "You cannot change your own role."})
+
+            if target.pk == actor.pk and attrs.get("is_active") is False:
+                raise serializers.ValidationError({"is_active": "You cannot deactivate your own account."})
+
+        return attrs
+
+    def update(self, instance: User, validated_data: dict) -> User:
+        if "role" in validated_data:
+            new_role = validated_data["role"]
+            instance.is_staff = new_role in {UserRole.ADMIN, UserRole.SUPER_ADMIN}
+            instance.is_superuser = new_role == UserRole.SUPER_ADMIN
+        return super().update(instance, validated_data)
 
 
 class RegisterSerializer(serializers.ModelSerializer):
